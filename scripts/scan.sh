@@ -18,18 +18,27 @@ case "$trivy_version" in
 esac
 
 SAMPLE_IMAGE="${SAMPLE_IMAGE:-vuln-sample-app:$scan_type}"
-PUBLIC_IMAGE="${PUBLIC_IMAGE:-python:3.8}"
+db_args=()
+if [ "$scan_type" = rescan ]; then
+  # python:3.8 is end-of-life, so its remediation is a supported base image.
+  PUBLIC_IMAGE="${PUBLIC_IMAGE:-python:3.13-slim}"
+  # Keep the cached vulnerability DB so before/after differences come from patching.
+  db_args=(--skip-db-update)
+else
+  PUBLIC_IMAGE="${PUBLIC_IMAGE:-python:3.8}"
+fi
 out="$(cd "$(dirname "$0")/.." && pwd)/scans/$scan_type"
 mkdir -p "$out"
 
 scan() { # image, output file name; temp file so a failed scan never leaves a partial result
   echo "Scanning $1 with Trivy $trivy_version..."
-  trivy image --quiet --image-src docker --scanners vuln --format json --timeout 20m \
+  trivy image --quiet --image-src docker --scanners vuln --format json --timeout 20m "${db_args[@]}" \
     --output "$out/.$2.tmp" "$1"
   mv "$out/.$2.tmp" "$out/$2"
   gzip -9nc "$out/$2" > "$out/$2.gz"  # the committed copy; raw JSON is gitignored
 }
 scan "$SAMPLE_IMAGE" sample-app.json
+# The file name is the image's stable name, so before and after can be paired.
 scan "$PUBLIC_IMAGE" python-3.8.json
 
 # Record what was scanned and with which vulnerability DB, so later comparisons

@@ -8,11 +8,12 @@ import streamlit as st
 
 # Streamlit only puts dashboard/ on the path; triage/ is one level up.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from triage.compare import compare_all, db_dates, db_warning, new_critical_high, pct  # noqa: E402
 from triage.db import connect  # noqa: E402
 
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 SEVERITY_COLORS = ["#d92d2d", "#f47230", "#f2c200", "#257de0", "#8c8c8c"]
-BLUE, TEAL, VIOLET, INK = "#257de0", "#00a888", "#6a4ce2", "#191919"
+BLUE, LIGHT_BLUE, TEAL, VIOLET, INK = "#257de0", "#84b9f3", "#00a888", "#6a4ce2", "#191919"
 SEVERITY_CHART_HEIGHT = 340  # includes axis and legend, so keep it generous
 
 
@@ -37,6 +38,12 @@ def load_findings(image_name, scan_type):
         " ORDER BY priority_rank",
         (image_name, scan_type),
     )
+
+
+@st.cache_data(ttl=60)
+def load_comparison():
+    with connect() as conn:
+        return compare_all(conn)
 
 
 def bar_chart(data, x, y, order):
@@ -137,21 +144,73 @@ def show_details(finding):
             st.link_button("View on NVD", f"https://nvd.nist.gov/vuln/detail/{finding['cve_id']}")
 
 
-def main():
-    st.set_page_config(page_title="Container Vulnerability Triage", layout="wide")
-    st.title("Container Vulnerability Triage")
+def before_after_chart(severity):
+    """Baseline and rescan bars side by side for each severity."""
+    order = ["Before", "After"]
+    data = pd.DataFrame([
+        {"Severity": sev, "Scan": scan, "Findings": counts[sev]}
+        for scan, counts in zip(order, severity) for sev in SEVERITIES])
+    base = alt.Chart(data).encode(
+        x=count_axis(int(data["Findings"].max()), 1.2), y=severity_axis(),
+        yOffset=alt.YOffset("Scan:N", scale=alt.Scale(domain=order)),
+        tooltip=["Severity", "Scan", alt.Tooltip("Findings", format=",")],
+    )
+    bars = base.mark_bar(size=16, cornerRadiusEnd=4).encode(
+        color=alt.Color("Scan:N", title=None, legend=alt.Legend(orient="top"),
+                        scale=alt.Scale(domain=order, range=[LIGHT_BLUE, BLUE])))
+    labels = base.mark_text(align="left", dx=4, color=INK).encode(
+        text=alt.Text("Findings", format=","))
+    return (bars + labels).properties(height=SEVERITY_CHART_HEIGHT + 60)
 
-    scans = load_scans()
-    if scans.empty:
-        st.info("No scans loaded. Run: python -m triage.parse_load baseline")
+
+def show_comparison():
+    results = load_comparison()
+    if not results:
+        st.info("No image has been rescanned yet. Run: scripts/scan.sh rescan, then"
+                " python -m triage.parse_load rescan")
         return
+    if warning := db_warning(db_dates()):
+        st.warning(warning)
 
-    image = st.sidebar.selectbox("Image", scans["image_name"].unique())
-    scans = scans[scans["image_name"] == image]
-    scan_type = st.sidebar.selectbox("Scan type", scans["scan_type"])
-    scan = scans[scans["scan_type"] == scan_type].iloc[0]
+    st.subheader("CRITICAL + HIGH findings")
+    st.caption("Every image, baseline to rescan. The sidebar filters do not apply to this tab.")
+    for column, (name, r) in zip(st.columns(len(results)), results.items()):
+        before, after = r["ch"]
+        column.metric(f"{name}: reduction", pct(r["ch"]))
+        column.caption(f"{before:,} before, {after:,} after")
+
+    st.subheader("Findings by severity")
+    images = [name for name in results if name != "combined"]
+    for column, name in zip(st.columns(len(images)), images):
+        column.markdown(f"**{name}**")
+        column.altair_chart(before_after_chart(results[name]["severity"]), width="stretch")
+
+    st.subheader("What happened to each vulnerability")
+    st.caption("Unique IDs. Fixed = gone from every package, still open = in at least one "
+               "package, newly introduced = not in the baseline.")
+    for column, (title, key) in zip(st.columns(2), [
+            ("All severities", "cve_status"), ("CRITICAL + HIGH", "ch_cve_status")]):
+        column.markdown(f"**{title}**")
+        column.dataframe(
+            pd.DataFrame([{"Image": name, **r[key]} for name, r in results.items()]),
+            hide_index=True, width="stretch")
+
+    st.subheader("Newly introduced CRITICAL / HIGH")
+    st.caption("Existing CVE, new package = already in that image's baseline under another "
+               "package name.")
+    new = new_critical_high(results)
+    if new:
+        st.dataframe(pd.DataFrame(new), hide_index=True, width="stretch",
+                     height=35 * len(new) + 38,
+                     column_config={"Kind": st.column_config.TextColumn(width=200),
+                                    "Severity": st.column_config.TextColumn(width=70),
+                                    "Image": st.column_config.TextColumn(width=90)})
+    else:
+        st.success("None.")
+
+
+def show_scan(image, scan_type, scan):
     st.caption(f"{scan['image_ref']}, scanned {scan['scanned_at']:%Y-%m-%d %H:%M} UTC")
-
     df = load_findings(image, scan_type)
     if df.empty:
         st.success("No findings in this scan.")
@@ -198,6 +257,27 @@ def main():
         show_details(df.iloc[selected[0]])
     else:
         st.caption("Select a row (checkbox on the left) to see its full details.")
+
+
+def main():
+    st.set_page_config(page_title="Container Vulnerability Triage", layout="wide")
+    st.title("Container Vulnerability Triage")
+
+    scans = load_scans()
+    if scans.empty:
+        st.info("No scans loaded. Run: python -m triage.parse_load baseline")
+        return
+
+    image = st.sidebar.selectbox("Image", scans["image_name"].unique())
+    scans = scans[scans["image_name"] == image]
+    scan_type = st.sidebar.selectbox("Scan type", scans["scan_type"])
+    scan = scans[scans["scan_type"] == scan_type].iloc[0]
+
+    scan_tab, compare_tab = st.tabs(["Scan findings", "Before vs after"])
+    with scan_tab:
+        show_scan(image, scan_type, scan)
+    with compare_tab:
+        show_comparison()
 
 
 
