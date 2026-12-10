@@ -1,0 +1,8 @@
+# DELIBERATELY OUTDATED: scan target with known vulnerabilities. Do not deploy.
+fastapi==0.65.1
+pydantic==1.8.2
+uvicorn==0.13.4
+jinja2==2.11.3
+markupsafe==2.0.1
+python-multipart==0.0.5
+pillow==8.1.0
