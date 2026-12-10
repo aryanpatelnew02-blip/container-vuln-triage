@@ -3,6 +3,6 @@
 __pycache__/
 *.pyc
 # Raw Trivy output is large; the .json.gz copies are committed instead.
-scans/*/*.json
-scans/*/.*.tmp
-!scans/*/metadata.json
+scans/**/*.json
+scans/**/.*.tmp
+!scans/**/metadata.json

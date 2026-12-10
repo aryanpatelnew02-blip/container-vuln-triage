@@ -1,0 +1,23 @@
+{
+  "scan_type": "rescan",
+  "trivy": {
+    "Version": "0.77.0",
+    "VulnerabilityDB": {
+      "Version": 2,
+      "NextUpdate": "2026-12-11T13:11:34.736251513Z",
+      "UpdatedAt": "2026-12-10T13:11:34.736251804Z",
+      "DownloadedAt": "2026-12-10T18:27:41.272831139Z"
+    }
+  },
+  "images": [
+    {
+      "tags": [
+        "vuln-sample-app:rescan-2"
+      ],
+      "id": "sha256:d307bfa04090045b58e722b05326e0ac70eec006a2418460de6cc9ab92b06399",
+      "digests": [
+        "vuln-sample-app@sha256:d307bfa04090045b58e722b05326e0ac70eec006a2418460de6cc9ab92b06399"
+      ]
+    }
+  ]
+}

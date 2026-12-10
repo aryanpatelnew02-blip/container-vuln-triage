@@ -5,9 +5,12 @@ CREATE TABLE IF NOT EXISTS scans (
     image_name TEXT NOT NULL,          -- stable name: 'sample-app', 'python-3.8'
     image_ref  TEXT NOT NULL,          -- exact image scanned, e.g. 'python:3.8'
     scanned_at TIMESTAMPTZ NOT NULL,   -- when Trivy ran, not when we loaded it
-    scan_type  TEXT NOT NULL CHECK (scan_type IN ('baseline', 'rescan')),
-    UNIQUE (image_name, scan_type)
+    scan_type  TEXT NOT NULL CHECK (scan_type IN ('baseline', 'rescan'))
 );
+-- An image can be rescanned several times, so every scan is kept.
+ALTER TABLE scans DROP CONSTRAINT IF EXISTS scans_image_name_scan_type_key;
+CREATE UNIQUE INDEX IF NOT EXISTS scans_unique_idx
+    ON scans (image_name, scan_type, scanned_at);
 
 CREATE TABLE IF NOT EXISTS findings (
     id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -26,6 +29,12 @@ CREATE TABLE IF NOT EXISTS findings (
 );
 CREATE INDEX IF NOT EXISTS findings_scan_id_idx ON findings (scan_id);
 
+-- The newest scan of each type per image. Reports and the dashboard use only these.
+CREATE OR REPLACE VIEW latest_scans AS
+SELECT DISTINCT ON (image_name, scan_type) *
+FROM scans
+ORDER BY image_name, scan_type, scanned_at DESC;
+
 -- The single definition of "what to fix first": severity, then fixable, then score.
 -- NULLS LAST because Postgres sorts NULLs first in DESC order.
 -- cve_id, package_name, id only break ties so the order is repeatable.
@@ -43,4 +52,4 @@ SELECT s.image_name,
                     f.cve_id, f.package_name, f.id
        ) AS priority_rank
 FROM findings f
-JOIN scans s USING (scan_id);
+JOIN latest_scans s USING (scan_id);

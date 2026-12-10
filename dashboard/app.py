@@ -8,7 +8,8 @@ import streamlit as st
 
 # Streamlit only puts dashboard/ on the path; triage/ is one level up.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from triage.compare import compare_all, db_dates, db_warning, new_critical_high, pct  # noqa: E402
+from triage.compare import (  # noqa: E402
+    compare_all, db_dates, db_warning, iteration_rows, new_critical_high, pct)
 from triage.db import connect  # noqa: E402
 
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
@@ -25,7 +26,7 @@ def query(sql, params=()):
 
 @st.cache_data(ttl=60)
 def load_scans():
-    return query("SELECT image_name, image_ref, scan_type, scanned_at FROM scans"
+    return query("SELECT image_name, image_ref, scan_type, scanned_at FROM latest_scans"
                  " ORDER BY image_name, scan_type")
 
 
@@ -43,7 +44,7 @@ def load_findings(image_name, scan_type):
 @st.cache_data(ttl=60)
 def load_comparison():
     with connect() as conn:
-        return compare_all(conn)
+        return compare_all(conn), iteration_rows(conn)
 
 
 def bar_chart(data, x, y, order):
@@ -164,7 +165,7 @@ def before_after_chart(severity):
 
 
 def show_comparison():
-    results = load_comparison()
+    results, iterations = load_comparison()
     if not results:
         st.info("No image has been rescanned yet. Run: scripts/scan.sh rescan, then"
                 " python -m triage.parse_load rescan")
@@ -173,7 +174,7 @@ def show_comparison():
         st.warning(warning)
 
     st.subheader("CRITICAL + HIGH findings")
-    st.caption("Every image, baseline to rescan. The sidebar filters do not apply to this tab.")
+    st.caption("Every image, baseline to latest rescan. The sidebar filters do not apply to this tab.")
     for column, (name, r) in zip(st.columns(len(results)), results.items()):
         before, after = r["ch"]
         column.metric(f"{name}: reduction", pct(r["ch"]))
@@ -184,6 +185,10 @@ def show_comparison():
     for column, name in zip(st.columns(len(images)), images):
         column.markdown(f"**{name}**")
         column.altair_chart(before_after_chart(results[name]["severity"]), width="stretch")
+
+    if iterations:
+        st.subheader("Patch iterations")
+        st.dataframe(pd.DataFrame(iterations), hide_index=True, width="stretch")
 
     st.subheader("What happened to each vulnerability")
     st.caption("Unique IDs. Fixed = gone from every package, still open = in at least one "

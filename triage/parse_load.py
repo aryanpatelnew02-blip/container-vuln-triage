@@ -47,15 +47,15 @@ def read_header(path):
 
 
 def load_report(conn, path, scan_type):
-    """Replace one image's findings in a single transaction; return source counts."""
+    """Load (or reload) one scan in a single transaction; return source counts."""
     image_name = path.name.removesuffix(".json.gz")
     image_ref, scanned_at = read_header(path)
     sources = Counter()
 
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
-            "DELETE FROM scans WHERE image_name = %s AND scan_type = %s",
-            (image_name, scan_type),
+            "DELETE FROM scans WHERE image_name = %s AND scan_type = %s AND scanned_at = %s",
+            (image_name, scan_type, scanned_at),
         )
         scan_id = cur.execute(
             "INSERT INTO scans (image_name, image_ref, scanned_at, scan_type)"
@@ -84,7 +84,8 @@ def main():
     parser.add_argument("--scans-dir", type=Path, default=ROOT / "scans")
     args = parser.parse_args()
 
-    reports = sorted((args.scans_dir / args.scan_type).glob("*.json.gz"))
+    # Later rescans live in subfolders, e.g. scans/rescan/iteration-2/.
+    reports = sorted((args.scans_dir / args.scan_type).rglob("*.json.gz"))
     if not reports:
         parser.error(f"no .json.gz reports in {args.scans_dir / args.scan_type}")
 
