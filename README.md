@@ -5,6 +5,8 @@
 Scans container images with Trivy, loads the findings into PostgreSQL, ranks what to fix first,
 and checks that patching worked by rescanning and comparing CVE by CVE.
 
+**17,134 baseline findings (10,982 unique CVEs) prioritized across two images.**
+
 **Result: CRITICAL + HIGH findings fell 97.1% across two images (79.7% for the app I patched,
 98.2% for the public image I replaced), and no CRITICALs remain.** [Full results](docs/results.md)
 
@@ -119,7 +121,16 @@ ORDER BY array_position(
 | 3 | CVSS score, highest first | Breaks ties. `NULLS LAST` because PostgreSQL would otherwise list unscored findings first |
 | 4 | ID, package, row | Keeps the order the same on every run |
 
-So a fixable CRITICAL scored 8.1 ranks above an unfixable CRITICAL scored 9.8.
+**Example:** ranks 10 and 11 in the sample-app baseline are both CRITICAL, and the lower score
+comes first:
+
+| Rank | ID | Package | CVSS | Fixed in |
+|---:|---|---|---:|---|
+| 10 | CVE-2023-50447 | Pillow 8.1.0 | **8.1** | 10.2.0 |
+| 11 | CVE-2019-8457 | libdb5.3 | **9.8** | no fix available |
+
+Rank 10 wins because upgrading Pillow removes it today. Rank 11 has no patch to apply, so it
+needs mitigation or a new base image instead.
 
 **Scores:** NVD's CVSS v3 score is used when there is one. Otherwise the score is derived from
 the severity label (CRITICAL 9.0, HIGH 7.0, MEDIUM 4.0, LOW 0.1), and `score_source` says which.
@@ -272,3 +283,7 @@ version was safe in the first place.
 Also: the database and dashboard listen on localhost only, and secrets stay in `.env`, which is
 gitignored. GitHub may show Dependabot alerts for `sample-app/requirements.txt`; those old
 versions are deliberate.
+
+## License
+
+[MIT](LICENSE)
