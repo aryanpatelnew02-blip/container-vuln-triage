@@ -1,6 +1,5 @@
 """Vulnerability dashboard. Run: .venv/bin/streamlit run dashboard/app.py"""
 import sys
-from html import escape
 from pathlib import Path
 
 import altair as alt
@@ -15,20 +14,6 @@ SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 SEVERITY_COLORS = ["#d92d2d", "#f47230", "#f2c200", "#257de0", "#8c8c8c"]
 BLUE, TEAL, VIOLET, INK = "#257de0", "#00a888", "#6a4ce2", "#191919"
 SEVERITY_CHART_HEIGHT = 340  # includes axis and legend, so keep it generous
-ROWS_PER_PAGE = 500  # python-3.8 has 16,000+ findings; too many for one HTML table
-TABLE_COLUMNS = {
-    "priority_rank": "Rank", "cve_id": "ID", "package_name": "Package",
-    "installed_version": "Installed", "fixed_version": "Fixed in", "severity": "Severity",
-    "cvss_score": "CVSS", "score_source": "Score source", "title": "Title",
-}
-TABLE_CSS = """<style>
-.findings { height: 600px; overflow: auto; border: 1px solid #ddd; border-radius: 8px; }
-.findings table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.findings th { position: sticky; top: 0; background: #f7f7f5; text-align: left; }
-.findings th, .findings td { padding: 6px 8px; border-bottom: 1px solid #e6e6e6;
-    white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
-.findings td.title { max-width: 215px; cursor: help; }
-</style>"""
 
 
 def query(sql, params=()):
@@ -129,24 +114,27 @@ def packages_chart(df):
     return bar_chart(top, "Findings", "Package", top["Package"].tolist())
 
 
-def findings_table(df):
-    """HTML table: st.dataframe cannot show a cell's full text on hover."""
-    def cell(column, value):
-        if pd.isna(value):
-            text = "none"
-        elif column == "cvss_score":
-            text = f"{value:.1f}"
-        else:
-            text = escape(str(value))  # scan data is untrusted
-        return f'<td class="{column}" title="{text}">{text}</td>'
-
-    header = "".join(f"<th>{label}</th>" for label in TABLE_COLUMNS.values())
-    rows = "".join(
-        "<tr>" + "".join(cell(c, v) for c, v in zip(TABLE_COLUMNS, row)) + "</tr>"
-        for row in df[list(TABLE_COLUMNS)].itertuples(index=False)
-    )
-    return (f'{TABLE_CSS}<div class="findings"><table><thead><tr>{header}</tr></thead>'
-            f"<tbody>{rows}</tbody></table></div>")
+def show_details(finding):
+    """Full details of one finding. st.text is used because scan data is untrusted."""
+    with st.container(border=True):
+        st.subheader(finding["cve_id"])
+        fields = {
+            "Package": finding["package_name"],
+            "Installed version": finding["installed_version"],
+            "Fixed version": "No fix available" if pd.isna(finding["fixed_version"])
+            else finding["fixed_version"],
+            "Severity": finding["severity"],
+            "CVSS": "No score" if pd.isna(finding["cvss_score"])
+            else f"{finding['cvss_score']:.1f}",
+            "Score source": finding["score_source"],
+        }
+        for column, (label, value) in zip(st.columns(3) * 2, fields.items()):
+            column.caption(label)
+            column.text(value)
+        st.caption("Title")
+        st.text("No title" if pd.isna(finding["title"]) else finding["title"])
+        if finding["cve_id"].startswith("CVE-"):
+            st.link_button("View on NVD", f"https://nvd.nist.gov/vuln/detail/{finding['cve_id']}")
 
 
 def main():
@@ -189,13 +177,28 @@ def main():
     st.subheader("Prioritized findings")
     st.caption("Ordered by severity, then fixable first, then CVSS score. Score source: "
                "nvd = real NVD score, derived = estimated from severity, none = no score.")
-    pages = (len(df) - 1) // ROWS_PER_PAGE + 1
-    page = 1
-    if pages > 1:
-        page = st.number_input(f"Page (1-{pages}, {ROWS_PER_PAGE} findings each)", 1, pages,
-                               key=f"page-{image}-{scan_type}", width=260)
-    start = (page - 1) * ROWS_PER_PAGE
-    st.html(findings_table(df.iloc[start:start + ROWS_PER_PAGE]))
+    event = st.dataframe(
+        df.drop(columns="fixable"), hide_index=True, width="stretch", height=600,
+        key=f"findings-{image}-{scan_type}",  # a new image starts with no selection
+        on_select="rerun", selection_mode="single-row",
+        column_config={
+            "priority_rank": st.column_config.NumberColumn("Rank", width=55),
+            "cve_id": st.column_config.TextColumn("ID", width=125),
+            "package_name": st.column_config.TextColumn("Package", width=110),
+            "installed_version": st.column_config.TextColumn("Installed", width=100),
+            "fixed_version": st.column_config.TextColumn("Fixed in", width=100),
+            "severity": st.column_config.TextColumn("Severity", width=80),
+            "cvss_score": st.column_config.NumberColumn("CVSS", format="%.1f", width=55),
+            "score_source": st.column_config.TextColumn("Score source", width=95),
+            "title": st.column_config.TextColumn("Title", width="large"),
+        },
+    )
+    selected = event.selection.rows
+    if selected and selected[0] < len(df):
+        show_details(df.iloc[selected[0]])
+    else:
+        st.caption("Select a row (checkbox on the left) to see its full details.")
+
 
 
 if __name__ == "__main__":
