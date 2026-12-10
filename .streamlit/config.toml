@@ -1,0 +1,10 @@
+[server]
+headless = true
+address = "localhost"   # reachable from this PC only
+port = 8501
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
