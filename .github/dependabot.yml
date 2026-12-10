@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Opens pull requests that update the pinned action SHAs.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
